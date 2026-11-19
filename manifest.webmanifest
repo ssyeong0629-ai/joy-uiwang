@@ -1,0 +1,27 @@
+{
+  "id": "./",
+  "name": "놀러왕 | JOY UIWANG — 의왕시 3D 관광",
+  "short_name": "놀러왕",
+  "description": "놀러왕, 의왕! 의왕 백운호수를 미니어처 3D로 먼저 걸어보는 관광 체험",
+  "lang": "ko-KR",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#e5f0e8",
+  "theme_color": "#e4f0e6",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "./assets/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "./assets/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

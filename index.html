@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="theme-color" content="#e4f0e6">
+  <meta name="description" content="놀러왕 | JOY UIWANG. 손끝에서 먼저 만나보는 백운호수 3D 미니어처 산책.">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="놀러왕">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" href="./assets/icons/icon-192.png">
+  <link rel="apple-touch-icon" href="./assets/icons/icon-192.png">
+  <link rel="stylesheet" href="./styles/main.css">
+  <title>놀러왕 | JOY UIWANG — 백운호수 3D 산책</title>
+</head>
+<body>
+  <div id="app" class="app">
+    <div class="sky"></div>
+    <canvas id="world" aria-label="백운호수 미니어처 3D 가상 산책 공간"></canvas>
+    <div class="vignette" aria-hidden="true"></div>
+
+    <header class="topbar">
+      <button class="place-pill" id="placeBtn" type="button" aria-label="백운호수 앱 소개 및 설정 열기">
+        <span class="place-icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none"><path d="M3 16.2c4.2-2.8 6.6-2.8 10.4 0 3.1 2.3 5.6 2.2 7.6.6M3 10.7c3.5-4.1 6.5-5.2 10.8-3.7 2.3.8 4.4 2.5 7.2 4.1" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></span>
+        <span class="place-name"><strong>백운호수</strong><small id="stageLabel">놀러왕 · 01</small></span>
+        <span class="place-chevron" aria-hidden="true">⌄</span>
+      </button>
+      <div class="top-actions">
+        <button class="top-icon" id="handBtn" type="button" aria-label="주변 상호작용 확인" title="주변 살펴보기">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M7.4 12.3V6.1a1.35 1.35 0 0 1 2.7 0v4.6-6.3a1.35 1.35 0 0 1 2.7 0v6.1-4.2a1.35 1.35 0 1 1 2.7 0v5-2a1.35 1.35 0 1 1 2.7 0v6.2c0 3.1-2.5 5.6-5.6 5.6h-1.7c-2.2 0-3.5-.9-4.7-2.4l-2.5-3.4a1.6 1.6 0 0 1 2.4-2.1l1.3 1.3"/></svg>
+        </button>
+        <button class="top-icon" id="chatBtn" type="button" aria-label="관광 가이드 열기" title="가이드">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20.2 11.4a8 8 0 0 1-8.2 8A8.5 8.5 0 0 1 8.4 18.6L3.5 20l1.4-4.1a8 8 0 1 1 15.3-4.5Z"/><path d="M8.2 11.5h7.6M8.2 14.5h5"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <div id="worldLabels" class="world-labels" aria-live="off">
+      <button class="point-label" data-point="intro" type="button" hidden><span class="point-dot">i</span><span>호수 이야기</span></button>
+      <button class="point-label" data-point="deck" type="button" hidden><span class="point-dot">i</span><span>수변 산책로</span></button>
+      <button class="point-label" data-point="water" type="button" hidden><span class="point-dot wave">~</span><span>물결 놀이</span></button>
+      <button class="point-label" data-point="finish" type="button" hidden><span class="point-dot">✦</span><span>산책 마무리</span></button>
+    </div>
+
+    <div class="progress-rail" aria-label="산책 진행 상태">
+      <span class="progress-track"><i id="progressFill"></i></span>
+      <span id="progressText">천천히 둘러보세요</span>
+    </div>
+
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+    <div id="startCover" class="start-cover">
+      <div class="eyebrow"><span class="tiny-sun" aria-hidden="true"></span> 의왕을 먼저 걸어보는 작은 여행</div>
+      <div class="start-panel">
+        <div class="cover-art" aria-hidden="true">
+          <div class="cover-hill hill-back"></div><div class="cover-hill hill-front"></div>
+          <div class="cover-water"></div><div class="cover-shore"></div><div class="cover-tree t1"></div><div class="cover-tree t2"></div>
+          <div class="cover-ripple r1"></div><div class="cover-ripple r2"></div>
+        </div>
+        <div class="cover-copy">
+          <div class="cover-label">JOY UIWANG · FIRST WALK</div>
+          <h1>놀러왕, 의왕!<br><em>첫 번째 산책 · 백운호수</em></h1>
+          <p>먼저 걸어보고, 진짜 놀러왕!<br>호숫가에 작은 발견이 기다리고 있어요.</p>
+        </div>
+        <button id="startBtn" type="button" class="start-button">백운호수로 놀러왕 <span aria-hidden="true">↗</span></button>
+        <div class="start-footnote">개인 제작 시범 앱 · 실제 장소에서 영감을 받은 미니어처 공간</div>
+      </div>
+    </div>
+
+    <div id="hint" class="gesture-hint" aria-hidden="true">
+      <div class="hint-hand">☝</div>
+      <div><strong>위로 밀고 손가락을 유지하면 걸어요</strong><span>좌우로 움직여 방향 전환 · 손을 떼면 정지</span></div>
+    </div>
+
+    <div id="shade" class="sheet-shade" hidden></div>
+    <section id="sheet" class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle" hidden>
+      <div class="sheet-grip" aria-hidden="true"></div>
+      <div class="sheet-head"><div><div id="sheetEyebrow" class="sheet-eyebrow"></div><h2 id="sheetTitle">호수 이야기</h2></div><button id="closeSheet" type="button" class="close-btn" aria-label="닫기">✕</button></div>
+      <div id="sheetBody" class="sheet-body"></div>
+    </section>
+
+    <div id="error" class="error-screen" hidden><h2>3D 화면을 시작하지 못했어요</h2><p>최신 Safari 또는 Chrome에서 실행하거나, 브라우저의 WebGL 설정을 확인해 주세요.</p><button type="button" id="errorRetry">다시 시도</button></div>
+  </div>
+  <script src="./scripts/app.js" defer></script>
+</body>
+</html>
