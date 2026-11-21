@@ -1,5 +1,5 @@
 /* 놀러왕 | JOY UIWANG — GitHub Pages & offline PWA */
-const CACHE_NAME = 'joy-uiwang-v0.1.0';
+const CACHE_NAME = 'joy-uiwang-v0.3.0';
 const FILES = [
   './',
   './index.html',
@@ -7,7 +7,8 @@ const FILES = [
   './scripts/app.js',
   './manifest.webmanifest',
   './assets/icons/icon-192.png',
-  './assets/icons/icon-512.png'
+  './assets/icons/icon-512.png',
+  './vendor/three.module.min.js'
 ];
 
 self.addEventListener('install', event => {
