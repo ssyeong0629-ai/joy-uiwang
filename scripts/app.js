@@ -1,8 +1,9 @@
-/* 놀러왕 · JOY UIWANG v0.3.0 — Three.js mini-world, made for portrait phones.
+/* 놀러왕 · JOY UIWANG v0.4.9 — Three.js mini-world, made for portrait phones.
    Tourism-inspired miniature, NOT an exact 3D survey or route navigation map.
    All meshes, sounds and UI graphics are generated in this project (no external models,
    images or audio files). Three.js (MIT) is bundled locally in ../vendor/. */
 import * as THREE from '../vendor/three.module.min.js';
+import {makeCharacter,SEASONS,seasonForDate,CAP_TOP} from './character.js';
 
 function main(){
 const $=id=>document.getElementById(id);
@@ -18,11 +19,14 @@ let lastTime=performance.now(), elapsed=0, width=1, height=1;
 // music   = gentle synthesized background melody (off by default)
 // sfx     = footsteps, ripple and tap sounds
 const SOUND_KEY='joy-uiwang-sound-v1';
-let sound={ambient:true,music:false,sfx:true};
-try{const saved=JSON.parse(localStorage.getItem(SOUND_KEY)||'null');if(saved)for(const k of Object.keys(sound))if(typeof saved[k]==='boolean')sound[k]=saved[k];}catch(e){}
+let sound={ambient:true,music:false,sfx:true,ambientVol:70,musicVol:60};
+try{const saved=JSON.parse(localStorage.getItem(SOUND_KEY)||'null');if(saved)for(const k of Object.keys(sound)){if(typeof sound[k]==='boolean'&&typeof saved[k]==='boolean')sound[k]=saved[k];if(typeof sound[k]==='number'&&Number.isFinite(saved[k]))sound[k]=Math.min(100,Math.max(0,Math.round(saved[k])));}}catch(e){}
 function saveSound(){try{localStorage.setItem(SOUND_KEY,JSON.stringify(sound))}catch(e){}}
 const anySound=()=>sound.ambient||sound.music||sound.sfx;
-const BUS_LEVEL={ambient:1,music:.6,sfx:1};
+// Volume sliders use a squared curve so the middle of the slider feels like the middle loudness.
+// ambient base is higher than music: at defaults (70 / 60) ambient ≈ 1.47, music ≈ 0.50.
+const BUS_BASE={ambient:3,music:1.4,sfx:1};
+const busLevel=k=>!sound[k]?0:k==='sfx'?BUS_BASE.sfx:BUS_BASE[k]*Math.pow(sound[k+'Vol']/100,2);
 
 // ---------- Renderer ----------
 let renderer;
@@ -169,121 +173,45 @@ const WALKWAY={width:8.0,edgeGap:.75};
   for(const [d,shade] of [[14,0xdec58e],[49,0xdec58e],[85,0xa4d8c7],[totalPath-3,0xe4c693]]){const p=samplePath(d);const b=new THREE.Mesh(new THREE.CylinderGeometry(.26,.28,.06,24),mat(shade));b.position.set(p.x,deckTop+.03,p.z);scene.add(b);}
 }
 
-// ---------- The walker: round, soft "lakeside stroller" (original design) ----------
-// Proportions follow the user's reference figure: big round head (~43% of height) with
-// round side ears, egg-shaped torso, tapered arms with mitten hands, shorts, banded socks
-// and chunky round shoes. Hair, bucket cap and flat face decals sit on top of that base.
-const HEAD={y:2.23,rx:.63,ry:.62,rz:.6};
-const CAP_TOP=3.08;
-function onHead(group,mesh,lx,ly,lift){
-  // Place a flat decal on the head ellipsoid surface, facing outward (front of face is -Z).
-  const u=lx/HEAD.rx,v=(ly-HEAD.y)/HEAD.ry,depth=HEAD.rz*Math.sqrt(Math.max(0,1-u*u-v*v));
-  const p=new THREE.Vector3(lx,ly,-depth);
-  const n=new THREE.Vector3(lx/(HEAD.rx*HEAD.rx),(ly-HEAD.y)/(HEAD.ry*HEAD.ry),-depth/(HEAD.rz*HEAD.rz)).normalize();
-  mesh.position.copy(p).addScaledVector(n,lift);
-  mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0,0,1),n);
-  group.add(mesh);return mesh;
+// ---------- The walker + magpie: approved 3D design (scripts/character.js, 시안 v2) ----------
+// The model is rebuilt whenever the season changes; animation drives body/legs/arms/headG/magpie.
+const SEASON_ORDER=['auto','spring','summer','autumn','winter'];
+let walker=null,magpie=null,perchY=CAP_TOP-.01;
+function disposeTree(o){o.traverse(m=>{if(m.geometry)m.geometry.dispose();const ms=Array.isArray(m.material)?m.material:m.material?[m.material]:[];for(const x of ms)x.dispose();});}
+function buildWalker(season){
+  const keep=walker?{p:walker.root.position.clone(),r:walker.root.rotation.y}:null;
+  if(walker){scene.remove(walker.root);disposeTree(walker.root);}
+  walker=makeCharacter(season);magpie=walker.magpie;perchY=walker.perchY;scene.add(walker.root);
+  if(keep){walker.root.position.copy(keep.p);walker.root.rotation.y=keep.r;}
 }
-function makeWalker(){
-  const root=new THREE.Group(),body=new THREE.Group();root.add(body);
-  const skin=mat(0xf7e3c4,{roughness:.75}),earIn=mat(0xf0cfb0,{roughness:.8}),shirt=mat(0x8cb8a1),pants=mat(0x5b7594,{roughness:.9}),denimDark=mat(0x4b6382,{roughness:.9}),btn=mat(0xe9c766,{roughness:.5}),
-        sock=mat(0xf3efe6,{roughness:.9}),shoe=mat(0x6b685b,{roughness:.7}),sole=mat(0xece6d8,{roughness:.8}),
-        hairM=mat(0x6a5944,{roughness:.8}),capM=mat(0xd6b47e,{roughness:.8});
-  const sph=(r=1,w=32,h=24)=>new THREE.SphereGeometry(r,w,h);
-  const add=(parent,geo,m,x,y,z,sx=1,sy=1,sz=1)=>{const o=new THREE.Mesh(geo,m);o.position.set(x,y,z);o.scale.set(sx,sy,sz);o.castShadow=true;parent.add(o);return o;};
-  // legs (pivot at hip): shorts, banded socks, chunky round shoes with a pale sole
-  const legs=[-.21,.21].map(x=>{const pv=new THREE.Group();pv.position.set(x,.66,0);body.add(pv);
-    add(pv,new THREE.CapsuleGeometry(.17,.14,8,20),pants,0,-.12,0);
-    add(pv,new THREE.CylinderGeometry(.13,.135,.3,24),sock,0,-.39,0);
-    add(pv,new THREE.TorusGeometry(.137,.028,10,28),sock,0,-.26,0).rotation.x=Math.PI/2;
-    add(pv,sph(1,28,18),shoe,0,-.55,-.05,.2,.14,.27);
-    add(pv,new THREE.CylinderGeometry(.21,.21,.045,28),sole,0,-.635,-.05,1,1,1.32);
-    return pv;});
-  // egg-shaped torso (narrow shoulders, round belly), lathed for a smooth silhouette
-  const prof=[[0,0],[.2,.012],[.33,.07],[.39,.2],[.4,.33],[.37,.5],[.31,.7],[.25,.86],[.2,.95],[0,.99]].map(([r,y])=>new THREE.Vector2(r,y));
-  add(body,new THREE.LatheGeometry(prof,44),shirt,0,.63,0,1,1,.86);
-  // overalls (style after the user's felt-doll reference): denim lower body, front bib,
-  // shoulder straps and two yellow buttons
-  const low=prof.filter(v=>v.y<=.5).map(v=>new THREE.Vector2(v.x*1.025,v.y));low.push(new THREE.Vector2(.37*1.025,.5),new THREE.Vector2(0,.5));
-  add(body,new THREE.LatheGeometry(low.filter(v=>v.y<.5||v.x>0).concat([new THREE.Vector2(.0,.5)]),44),pants,0,.63,0,1,1,.86);
-  const bib=add(body,new THREE.CylinderGeometry(.325,.385,.26,24,1,true,Math.PI-.62,1.24),pants,0,1.24,0,1,1,.86);bib.material=pants.clone();bib.material.side=THREE.DoubleSide;
-  for(const sd of [-1,1]){
-    const st=add(body,new THREE.CapsuleGeometry(.03,.2,6,10),denimDark,.13*sd,1.46,-.21);st.rotation.x=.38;st.rotation.z=-.08*sd;
-    add(body,new THREE.SphereGeometry(.034,16,12),btn,.13*sd,1.34,-.282,1,1,.6);
-  }
-  add(body,new THREE.TorusGeometry(.2,.04,10,28),mat(0x7aa891),0,1.6,0).rotation.x=Math.PI/2;
-  // tapered arms hanging close to the body, mitten hands
-  // shoulder joints blend arms into the torso so they do not look detached
-  for(const sd of [-1,1])add(body,sph(1,24,18),shirt,.25*sd,1.47,0,.13,.12,.12);
-  const arms=[-1,1].map(sd=>{const pv=new THREE.Group();pv.position.set(.27*sd,1.48,0);pv.rotation.z=.13*sd;body.add(pv);
-    add(pv,new THREE.CapsuleGeometry(.11,.42,8,16),shirt,0,-.27,0,1,1,.95);
-    add(pv,sph(1,24,16),skin,0,-.63,0,.14,.16,.12);
-    add(pv,sph(1,16,12),skin,-.08*sd,-.59,-.04,.055,.07,.05);
-    return pv;});
-  // backpack: soft rounded body, flap and pocket — reads as a bag, not a shell
-  const bagM=mat(0xc58f72),bagDark=mat(0xa9745b),bagLight=mat(0xd9a98c);
-  add(body,new THREE.CapsuleGeometry(.24,.2,10,20),bagM,0,1.12,.42,1.2,1,.6);
-  add(body,sph(1,28,16),bagDark,0,1.38,.4,.29,.1,.2);
-  add(body,sph(1,24,16),bagLight,0,.98,.56,.16,.12,.06);
-  for(const sd of [-1,1]){const st=add(body,new THREE.TorusGeometry(.22,.032,8,20,Math.PI),bagDark,.2*sd,1.36,.12);st.rotation.y=Math.PI/2;}
-  // big round head with round side ears, hair shifted back to frame the face, bucket cap
-  const headG=new THREE.Group();body.add(headG);
-  add(headG,sph(1,48,36),skin,0,HEAD.y,0,HEAD.rx,HEAD.ry,HEAD.rz);
-  for(const sd of [-1,1]){
-    add(headG,sph(1,28,20),skin,.63*sd,2.01,.02,.1,.15,.12);
-    const inner=add(headG,new THREE.CircleGeometry(1,28),earIn,.705*sd,2.01,.02,.085,.105,1);inner.rotation.y=Math.PI/2*sd;
-  }
-  add(headG,sph(1,40,30),hairM,0,2.34,.09,.66,.6,.62);
-  // round crown + wide, softly drooping brim (lathed so the edge curves down)
-  add(headG,new THREE.SphereGeometry(1,44,20,0,Math.PI*2,0,Math.PI/2),capM,0,2.62,0,.67,.46,.69);
-  const brimProf=[[.6,.03],[.78,.015],[.92,-.04],[1.0,-.12],[1.02,-.155],[.99,-.16],[.9,-.09],[.76,-.025],[.6,-.02]].map(([x,y])=>new THREE.Vector2(x,y));
-  const brim=add(headG,new THREE.LatheGeometry(brimProf,56),capM,0,2.64,-.02);brim.material=capM.clone();brim.material.side=THREE.DoubleSide;
-  // flat, round face decals (eyes + cheeks are painted-on discs, no bulge)
-  const disc=new THREE.CircleGeometry(1,36);
-  const decal=(color,lx,ly,w,h,lift)=>{const m=new THREE.Mesh(disc,flat(color));m.scale.set(w,h,1);return onHead(headG,m,lx,ly,lift);};
-  // dot eyes: small, perfectly round black dots (no highlight) for a simple, cute look
-  for(const sd of [-1,1]){decal(0xf1ab9c,.36*sd,2.08,.1,.06,.014);decal(0x1f2224,.19*sd,2.19,.05,.054,.007);}
-  const nose=add(headG,sph(.038,16,12),mat(0xe9b896),0,2.11,0);onHead(headG,nose,0,2.11,.014);
-  const mouth=new THREE.Mesh(new THREE.TorusGeometry(.062,.014,8,24,Math.PI),flat(0x8a5450));
-  onHead(headG,mouth,0,2.02,.007); // arc as placed reads as a smile from the front
-  return {root,body,legs,arms,headG,mouth};
-}
-// Independent magpie companion (NOT the municipality's official Kkabi).
-// Soft clay look after the user's reference: big black head flowing into the body,
-// white lower belly, white shoulder patch on layered black wings, long drooping tail,
-// grey cone beak, glossy round eyes and little grey feet. Origin = feet on the cap.
-function makeMagpie(){
-  const g=new THREE.Group(),black=mat(0x24272b,{roughness:.55}),white=mat(0xf3f1ec,{roughness:.7}),grey=mat(0x55595e,{roughness:.6});
-  const add=(geo,m,x,y,z,sx=1,sy=1,sz=1,parent=g)=>{const o=new THREE.Mesh(geo,m);o.position.set(x,y,z);o.scale.set(sx,sy,sz);o.castShadow=true;parent.add(o);return o;};
-  const s=new THREE.SphereGeometry(1,32,24);
-  // feet: short legs with three front toes and one back toe
-  for(const sd of [-1,1]){
-    add(new THREE.CylinderGeometry(.016,.02,.09,10),grey,.055*sd,.045,0);
-    for(const a of [-.45,0,.45]){const t=add(new THREE.CapsuleGeometry(.012,.05,4,8),grey,.055*sd+Math.sin(a)*.03,.008,-Math.cos(a)*.03);t.rotation.set(Math.PI/2,0,-a);}
-    const back=add(new THREE.CapsuleGeometry(.011,.035,4,8),grey,.055*sd,.008,.028);back.rotation.x=Math.PI/2;
-  }
-  // body + white belly (lower front), head merging into the body
-  const bodyM=add(s,black,0,.22,.03,.17,.17,.22);bodyM.rotation.x=-.18;
-  add(s,white,0,.18,-.025,.15,.13,.17);
-  const headG=new THREE.Group();headG.position.set(0,.4,-.08);g.add(headG);
-  add(s,black,0,0,0,.145,.14,.145,headG);
-  const beak=add(new THREE.ConeGeometry(.045,.13,20),grey,0,-.012,-.19,1,1,.85,headG);beak.rotation.x=-Math.PI/2-.15;
-  for(const sd of [-1,1]){const n=new THREE.Vector3(.62*sd,.2,-.76).normalize(),q=new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0,0,1),n);
-    const ring=add(new THREE.CircleGeometry(.047,24),flat(0x6b7077),0,0,0,1,1,1,headG);ring.position.copy(n).multiplyScalar(.146);ring.quaternion.copy(q);
-    const eye=add(new THREE.CircleGeometry(.037,24),flat(0x0e1012),0,0,0,1,1,1,headG);eye.position.copy(n).multiplyScalar(.148);eye.quaternion.copy(q);
-    const shine=add(new THREE.CircleGeometry(.011,14),flat(0xffffff),0,0,0,1,1,1,headG);shine.position.copy(n).multiplyScalar(.15).add(new THREE.Vector3(0,.014,-.008));shine.quaternion.copy(q);}
-  // wings: layered black feathers with a white shoulder patch
-  const wings=[-1,1].map(sd=>{const pv=new THREE.Group();pv.position.set(.15*sd,.3,-.01);g.add(pv);
-    const w1=add(s,black,.005*sd,-.04,.1,.05,.11,.22,pv);w1.rotation.x=.35;
-    const w2=add(s,black,.012*sd,-.09,.17,.042,.07,.17,pv);w2.rotation.x=.55;
-    add(s,white,.016*sd,0,-.005,.05,.068,.1,pv);
-    return pv;});
-  // long tail drooping back and down
-  const tail=add(new THREE.CapsuleGeometry(.045,.3,8,16),black,0,.17,.36,1.45,1,.5);tail.rotation.x=Math.PI/2+.5;
-  return {g,headG,wings};
-}
-const walker=makeWalker();scene.add(walker.root);
-const magpie=makeMagpie();magpie.g.position.set(0,CAP_TOP-.01,.02);walker.headG.add(magpie.g);
+// ---------- Player profile: nickname + name tag, outfit season, narration camera (saved on this device only) ----------
+const PROFILE_KEY='joy-uiwang-profile-v1';
+const NICK_ADJ=['포근한','산뜻한','반짝이는','느긋한','상냥한','싱그러운','동글동글한','보송보송한','잔잔한','해맑은','다정한','살랑이는','따스한','말랑한'];
+const NICK_NOUN=['느티나무','물결','호숫가','조약돌','솔방울','나뭇잎','구름','물방울','버들잎','도토리','산들바람','데크길','징검돌','들꽃','철쭉','윤슬'];
+const NICK_BLOCKED=['시발','씨발','씨팔','병신','븅신','개새','좆','존나','지랄','엿먹','섹스','fuck','shit','bitch','sex'];
+const pick=a=>a[Math.floor(Math.random()*a.length)];
+function suggestNick(prev=''){let n='';for(let i=0;i<8&&(!n||n===prev);i++)n=pick(NICK_ADJ)+' '+pick(NICK_NOUN);return n;}
+function checkNick(raw){const v=String(raw||'').replace(/\s+/g,' ').trim();
+  if(v.length<2)return {ok:false,msg:'2자 이상으로 적어 주세요'};
+  if(v.length>12)return {ok:false,msg:'12자 이하로 적어 주세요'};
+  if(!/^[가-힣A-Za-z0-9 ]+$/.test(v))return {ok:false,msg:'한글(완성된 글자)·영문·숫자·띄어쓰기만 쓸 수 있어요'};
+  const plain=v.replace(/\s/g,'').toLowerCase();if(NICK_BLOCKED.some(w=>plain.includes(w)))return {ok:false,msg:'다른 이름을 써 주세요'};
+  return {ok:true,value:v};}
+const esc=t=>String(t).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let profile={nickname:'',showName:true,season:'auto',narrCam:true},freshProfile=false;
+try{const saved=JSON.parse(localStorage.getItem(PROFILE_KEY)||'null');if(saved){if(typeof saved.nickname==='string'&&checkNick(saved.nickname).ok)profile.nickname=checkNick(saved.nickname).value;
+  for(const k of ['showName','narrCam'])if(typeof saved[k]==='boolean')profile[k]=saved[k];}}catch(e){}
+// season is NOT saved: a chosen season lasts only for this window; a new visit starts at 'auto'.
+function saveProfile(){try{const {season,...keep}=profile;localStorage.setItem(PROFILE_KEY,JSON.stringify(keep))}catch(e){}}
+if(!profile.nickname){profile.nickname=suggestNick();freshProfile=true;saveProfile();}
+const activeSeason=()=>profile.season==='auto'?seasonForDate():profile.season;
+function applyOutfit(){const k=activeSeason();if(!walker||walker.season!==SEASONS[k])buildWalker(k);}
+applyOutfit();
+// ---------- Expressions: basic · joy · focus · excited · surprised ----------
+let exprTemp='basic',exprUntil=0,forcedExpr=null,speakingNow=false,nextBlink=2.5,blinkUntil=0,edgeCooldown=0,narrStop=null,snapCam=false,viewShift=0;
+function react(name,sec){exprTemp=name;exprUntil=elapsed+sec;}
+function currentExpr(){if(forcedExpr)return forcedExpr;if(speakingNow&&narrStop)return 'focus';if(exprUntil>elapsed)return exprTemp;return 'basic';}
+const STOP_REACTION={intro:['joy',2.6],deck:['joy',2.6],water:['surprised',2.2],finish:['excited',4.5]};
 const blobShadow=new THREE.Mesh(new THREE.CircleGeometry(.75,32),new THREE.MeshBasicMaterial({color:0x5f7f62,transparent:true,opacity:.18,depthWrite:false}));
 blobShadow.rotation.x=-Math.PI/2;scene.add(blobShadow);
 
@@ -298,6 +226,7 @@ const stops=[{id:'intro',name:'호수 이야기',d:15,body:'백운호수는 1953
 {id:'water',name:'호수의 물결',d:84,body:'잠깐 걸음을 멈추고 호수 표면을 터치해 보세요. 손끝에서 시작된 동그란 파문이 물 위로 퍼집니다.',detail:'실제 수면 상태를 재현한 물리 시뮬레이션이 아니라, 백운호수의 고요함을 느끼기 위한 작은 인터랙티브 연출입니다.',link:'https://www.uiwang.go.kr/culture/UWTOURSEE0106'},
 {id:'finish',name:'작은 산책의 끝',d:totalPath-2,body:'백운호수에서의 작은 가상 산책을 마쳤습니다. 직접 찾아가면 화면 너머의 풍경과는 또 다른 계절, 소리와 빛을 만날 수 있습니다.',detail:'이 앱은 실제 길찾기용 지도가 아닙니다. 현장 이동 시에는 공식 관광 정보와 지도 서비스를 이용해 주세요.',link:'https://www.uiwang.go.kr/culture/UWTOURSEE0106'}];
 const labels=[...document.querySelectorAll('.point-label')];
+const nameTag=document.createElement('div');nameTag.className='name-tag';nameTag.hidden=true;nameTag.setAttribute('aria-hidden','true');$('worldLabels').appendChild(nameTag);
 const tmpV=new THREE.Vector3();
 function cssScreen(x,y,z){tmpV.set(x,y,z).project(camera);if(tmpV.z>1||tmpV.z<-1||Math.abs(tmpV.x)>1.12||Math.abs(tmpV.y)>1.1)return null;return {x:(tmpV.x*.5+.5)*width,y:(1-(tmpV.y*.5+.5))*height};}
 function cameraRight(){return new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld,0);}
@@ -328,30 +257,62 @@ function updateLabels(){
     label.hidden=false;
   }
 }
+// Name tag: a 2D overlay pinned to the player's position (not to the magpie), always facing the screen.
+function updateNameTag(){
+  if(!started||sheetOpen||!profile.showName){nameTag.hidden=true;return;}
+  const sc=cssScreen(player.x,deckTop+3.95,player.z);
+  if(!sc||sc.y<70){nameTag.hidden=true;return;}
+  if(nameTag.textContent!==profile.nickname)nameTag.textContent=profile.nickname;
+  nameTag.style.left=sc.x+'px';nameTag.style.top=sc.y+'px';nameTag.hidden=false;
+}
 function progressUpdate(){let near=distanceToPath(player.x,player.z);cachedProgress=Math.max(cachedProgress,near.at/totalPath);$('progressFill').style.width=(cachedProgress*100).toFixed(1)+'%';
  let n=Math.min(3,Math.max(1,Math.floor(cachedProgress*3)+1));$('stageLabel').textContent=`작은 산책 · 0${n}`;
  $('progressText').textContent=cachedProgress>.94?'도착까지 조금만 더':'천천히 둘러보세요';
- for(const s of stops){let p=samplePath(s.d);let dist=Math.hypot(player.x-p.x,player.z-p.z);if(dist<4.2&&!visited.has(s.id)){visited.add(s.id);if(s.id==='finish'){toast('백운호수 산책을 마쳤어요');setTimeout(()=>{if(!sheetOpen)openStop(s)},900)}else toast(s.name+'에 도착했어요');}}
+ for(const s of stops){let p=samplePath(s.d);let dist=Math.hypot(player.x-p.x,player.z-p.z);if(dist<4.2&&!visited.has(s.id)){visited.add(s.id);if(s.id==='finish'){toast('백운호수 산책을 마쳤어요');react('excited',3);setTimeout(()=>{if(!sheetOpen)openStop(s)},900)}else{toast(s.name+'에 도착했어요');react('joy',2.2);}}}
 }
 function openStop(s){if(!s)return;visited.add(s.id);openSheet(s.name,'JOY UIWANG · 발견한 이야기',`<p class="sheet-lead">${s.body}</p><p>${s.detail}</p><span class="info-tag">의왕시 공식 자료 참고</span><span class="info-tag">미니어처 체험</span><div><button class="sheet-action" id="listenBtn">▶ 해설 듣기</button><button class="sheet-action secondary" id="stopSpeechBtn">■ 해설 정지</button></div>${s.id==='finish'?'<div class="visit-link"><a class="sheet-action" target="_blank" rel="noopener noreferrer" href="https://www.google.com/maps/search/?api=1&amp;query=%EB%B0%B1%EC%9A%B4%ED%98%B8%EC%88%98%20%EC%9D%98%EC%99%95">실제 백운호수 지도 열기 ↗</a></div>':''}<p class="credit">정보 출처: <a target="_blank" rel="noopener noreferrer" href="${s.link}">의왕시 공식 자료 확인 ↗</a></p>`);
-  $('listenBtn').onclick=()=>speak(s.body+' '+s.detail);$('stopSpeechBtn').onclick=()=>stopSpeak();}
-function openSheet(title,eyebrow,html){stopSpeak();sheetOpen=true;finger=null;player.speed=0;player.vx=0;player.vz=0;pointer.clear();$('sheetTitle').textContent=title;$('sheetEyebrow').textContent=eyebrow;$('sheetBody').innerHTML=html;$('shade').hidden=false;$('sheet').hidden=false;}
-function closeSheet(){stopSpeak();sheetOpen=false;$('shade').hidden=true;$('sheet').hidden=true;}
+  $('listenBtn').onclick=()=>speak(s.body+' '+s.detail);$('stopSpeechBtn').onclick=()=>stopSpeak();
+  narrStop=s;const r=STOP_REACTION[s.id]||['joy',2.4];react(r[0],r[1]);
+  const narr=profile.narrCam;$('sheet').classList.toggle('narrate',narr);$('shade').classList.toggle('narrate',narr);}
+function openSheet(title,eyebrow,html){stopSpeak();narrStop=null;$('sheet').classList.remove('narrate');$('shade').classList.remove('narrate');sheetOpen=true;labels.forEach(l=>l.hidden=true);finger=null;player.speed=0;player.vx=0;player.vz=0;pointer.clear();$('sheetTitle').textContent=title;$('sheetEyebrow').textContent=eyebrow;$('sheetBody').innerHTML=html;$('sheetBody').scrollTop=0;$('shade').hidden=false;$('sheet').hidden=false;}
+function closeSheet(){stopSpeak();if(narrStop&&profile.narrCam&&motionReduced)snapCam=true;narrStop=null;$('sheet').classList.remove('narrate');$('shade').classList.remove('narrate');sheetOpen=false;$('shade').hidden=true;$('sheet').hidden=true;}
 $('closeSheet').onclick=closeSheet;$('shade').onclick=closeSheet;window.addEventListener('keydown',e=>{if(e.key==='Escape'&&sheetOpen)closeSheet();});
 let motionReduced=reduceMotion,lowPower=false,largeText=false;
 function openPlace(){openSheet('놀러왕 · 백운호수','JOY UIWANG · ABOUT',`<p class="sheet-lead">의왕 백운호수의 특징에서 영감을 받은, 작은 미니어처 산책 공간입니다.</p>
 <p>실제 공간과 1:1로 일치하는 지형도나 길찾기 서비스는 아니에요. 현재는 직접 촬영한 사진 없이 만들어진 <strong>체험용 첫 프로토타입</strong>입니다.</p>
 <h3>조작 안내</h3><ul><li>화면을 누른 채 <strong>원하는 방향으로 드래그</strong>하면 그 방향으로 걸어요.</li><li>위·아래·좌·우 및 대각선으로 자유롭게 이동해요. 캐릭터는 자동으로 이동 방향을 바라봐요.</li><li>손가락을 떼면 부드럽게 멈춰요.</li><li>두 손가락으로 시점을 돌리거나 확대해요.</li><li>호수 표면을 짧게 터치해 물결을 만들어 보세요.</li></ul>
+<h3>내 캐릭터</h3>
+<div class="setting-row stack"><div class="grow"><strong>닉네임</strong><small>형용사와 자연물을 엮어 자동으로 제안해요. 직접 고쳐도 돼요 (2–12자, 이 기기에만 저장).</small>
+<div class="nick-edit"><input id="nickInput" type="text" maxlength="12" autocomplete="off" spellcheck="false" enterkeyhint="done" value="${esc(profile.nickname)}" aria-label="닉네임" aria-describedby="nickMsg"><button id="nickDice" type="button" class="nick-btn">다시 제안</button><button id="nickSave" type="button" class="nick-btn primary">저장</button></div><small id="nickMsg" class="nick-msg" aria-live="polite"></small></div></div>
+<div class="setting-row"><div><strong>이름표 표시</strong><small>내 캐릭터 머리 위에 닉네임 보이기</small></div><button id="nameSwitch" class="switch ${profile.showName?'on':''}" role="switch" aria-checked="${profile.showName}" aria-label="이름표 표시"></button></div>
+<div class="setting-row stack"><div class="grow"><strong>계절 옷</strong><small id="seasonNow"></small><div class="seg" role="radiogroup" aria-label="계절 옷">${SEASON_ORDER.map(k=>`<button type="button" role="radio" data-season="${k}">${k==='auto'?'자동':SEASONS[k].label}</button>`).join('')}</div></div></div>
+<div class="setting-row"><div><strong>해설 카메라</strong><small>이야기를 열면 캐릭터 얼굴과 풍경이 함께 보이도록 시점을 돌려요. 움직임 줄이기를 켜면 돌지 않고 바로 바뀌어요.</small></div><button id="narrSwitch" class="switch ${profile.narrCam?'on':''}" role="switch" aria-checked="${profile.narrCam}" aria-label="해설 카메라"></button></div>
 <h3>나에게 맞게 설정</h3>
 <div class="setting-row"><div><strong>환경음</strong><small>바람 소리와 가끔 들리는 새소리 (브라우저 합성음)</small></div><button id="ambientSwitch" class="switch ${sound.ambient?'on':''}" role="switch" aria-checked="${sound.ambient}" aria-label="환경음 켜기 또는 끄기"></button></div>
+<div class="vol-row ${sound.ambient?'':'off'}" id="ambientVolRow"><label for="ambientVol">환경음 크기</label><input type="range" id="ambientVol" min="0" max="100" step="5" value="${sound.ambientVol}" aria-valuetext="${sound.ambientVol}퍼센트"><output id="ambientVolOut">${sound.ambientVol}</output></div>
 <div class="setting-row"><div><strong>배경음</strong><small>잔잔한 배경 음악 (브라우저 합성음)</small></div><button id="musicSwitch" class="switch ${sound.music?'on':''}" role="switch" aria-checked="${sound.music}" aria-label="배경음 켜기 또는 끄기"></button></div>
+<div class="vol-row ${sound.music?'':'off'}" id="musicVolRow"><label for="musicVol">배경음 크기</label><input type="range" id="musicVol" min="0" max="100" step="5" value="${sound.musicVol}" aria-valuetext="${sound.musicVol}퍼센트"><output id="musicVolOut">${sound.musicVol}</output></div>
 <div class="setting-row"><div><strong>효과음</strong><small>발걸음·물결 터치 소리</small></div><button id="sfxSwitch" class="switch ${sound.sfx?'on':''}" role="switch" aria-checked="${sound.sfx}" aria-label="효과음 켜기 또는 끄기"></button></div>
 <div class="setting-row"><div><strong>움직임 줄이기</strong><small>카메라 추적을 더 부드럽게 유지</small></div><button id="motionSwitch" class="switch ${motionReduced?'on':''}" role="switch" aria-checked="${motionReduced}" aria-label="움직임 줄이기"></button></div>
 <div class="setting-row"><div><strong>경량 화면</strong><small>고해상도 렌더링과 그림자 끄기</small></div><button id="lightSwitch" class="switch ${lowPower?'on':''}" role="switch" aria-checked="${lowPower}" aria-label="경량 화면 설정"></button></div>
 <div class="setting-row"><div><strong>큰 글씨로 보기</strong><small>관광 해설과 안내 글자 확대</small></div><button id="typeSwitch" class="switch ${largeText?'on':''}" role="switch" aria-checked="${largeText}" aria-label="큰 글씨 설정"></button></div>
-<p class="credit">놀러왕 v0.3.0 · 머리 위 새는 독립 제작한 임시 까치 모티프이며 의왕시 공식 캐릭터 까비가 아닙니다. 산책로는 4명이 나란히 걸을 수 있도록 실제보다 넓게 표현했습니다. 실제 굴곡 및 좌우 배치는 검증되지 않았습니다. 3D 엔진: three.js (MIT).</p>`);
-for(const k of ['ambient','music','sfx'])$(k+'Switch').onclick=()=>{sound[k]=!sound[k];updateSwitch(k+'Switch',sound[k]);saveSound();if(sound[k])unlockAudio();applyBuses();};
+<p class="credit">놀러왕 v0.4.9 · 머리 위 새는 독립 제작한 임시 까치 모티프이며 의왕시 공식 캐릭터 까비가 아닙니다. 산책로는 4명이 나란히 걸을 수 있도록 실제보다 넓게 표현했습니다. 실제 굴곡 및 좌우 배치는 검증되지 않았습니다. 3D 엔진: three.js (MIT).</p>`);
+for(const k of ['ambient','music','sfx'])$(k+'Switch').onclick=()=>{sound[k]=!sound[k];updateSwitch(k+'Switch',sound[k]);const row=$(k+'VolRow');if(row)row.classList.toggle('off',!sound[k]);saveSound();if(sound[k])unlockAudio();applyBuses();};
+for(const k of ['ambient','music']){const el=$(k+'Vol');el.oninput=()=>{sound[k+'Vol']=+el.value;$(k+'VolOut').textContent=el.value;el.setAttribute('aria-valuetext',el.value+'퍼센트');applyBuses();};el.onchange=()=>{saveSound();if(sound[k])unlockAudio();};}
 $('motionSwitch').onclick=()=>{motionReduced=!motionReduced;updateSwitch('motionSwitch',motionReduced)};
+const nickInput=$('nickInput'),nickMsg=$('nickMsg');
+const setNickMsg=(t,err)=>{nickMsg.textContent=t;nickMsg.classList.toggle('err',!!err);};
+const saveNick=v=>{const r=checkNick(v);if(!r.ok){setNickMsg(r.msg,true);return;}profile.nickname=r.value;nickInput.value=r.value;saveProfile();setNickMsg(`'${r.value}'(으)로 저장했어요`);};
+$('nickSave').onclick=()=>saveNick(nickInput.value);
+nickInput.addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Enter'){e.preventDefault();saveNick(nickInput.value);nickInput.blur();}});
+$('nickDice').onclick=()=>saveNick(suggestNick(profile.nickname));
+$('nameSwitch').onclick=()=>{profile.showName=!profile.showName;updateSwitch('nameSwitch',profile.showName);saveProfile();};
+$('narrSwitch').onclick=()=>{profile.narrCam=!profile.narrCam;updateSwitch('narrSwitch',profile.narrCam);saveProfile();};
+const segBtns=[...document.querySelectorAll('.seg button')];
+const syncSeason=()=>{for(const b of segBtns){const on=b.dataset.season===profile.season;b.classList.toggle('on',on);b.setAttribute('aria-checked',String(on));}
+  $('seasonNow').textContent=`지금 입은 옷: ${SEASONS[activeSeason()].label}${profile.season==='auto'?' (오늘 날짜에 맞춤)':''} · 까치 소품도 함께 바뀌어요. 고른 계절은 이번 창에서만 유지되고, 다시 열면 자동으로 돌아가요.`;};
+for(const b of segBtns)b.onclick=()=>{profile.season=b.dataset.season;applyOutfit();syncSeason();};
+syncSeason();
 $('lightSwitch').onclick=()=>{lowPower=!lowPower;updateSwitch('lightSwitch',lowPower);resize()};
 $('typeSwitch').onclick=()=>{largeText=!largeText;document.body.classList.toggle('large-type',largeText);updateSwitch('typeSwitch',largeText)};}
 function updateSwitch(id,on){$(id).classList.toggle('on',on);$(id).setAttribute('aria-checked',String(on));}
@@ -365,10 +326,10 @@ labels.forEach(el=>{el.onclick=()=>{const s=stops.find(s=>s.id===el.dataset.poin
 function createAudio(){if(audio)return audio;const AC=window.AudioContext||window.webkitAudioContext;if(!AC)return null;try{const ctx=new AC(),master=ctx.createGain();master.gain.value=.23;master.connect(ctx.destination);
  const buffer=ctx.createBuffer(1,ctx.sampleRate*2,ctx.sampleRate),data=buffer.getChannelData(0);let prior=0;for(let i=0;i<data.length;i++){const white=Math.random()*2-1;prior=(prior+.024*white)/1.024;data[i]=prior*3.2;}
  const src=ctx.createBufferSource();src.buffer=buffer;src.loop=true;const filter=ctx.createBiquadFilter();filter.type='lowpass';filter.frequency.value=720;
- const buses={};for(const k of ['ambient','music','sfx']){buses[k]=ctx.createGain();buses[k].gain.value=sound[k]?BUS_LEVEL[k]:0;buses[k].connect(master);}
+ const buses={};for(const k of ['ambient','music','sfx']){buses[k]=ctx.createGain();buses[k].gain.value=busLevel(k);buses[k].connect(master);}
  const ambient=ctx.createGain();ambient.gain.value=.12;src.connect(filter);filter.connect(ambient);ambient.connect(buses.ambient);src.start();audio={ctx,master,src,ambient,buses,lastStep:0,lastBird:0,nextNote:0,noteIndex:0};return audio;}catch(e){console.warn('Audio unavailable',e);return null;}}
 function unlockAudio(){if(!anySound())return;let a=createAudio();if(a&&a.ctx.state==='suspended')a.ctx.resume().catch(()=>{});if(a)a.master.gain.setTargetAtTime(.23,a.ctx.currentTime,.1)}
-function applyBuses(){if(!audio)return;const t=audio.ctx.currentTime;for(const k of Object.keys(audio.buses))audio.buses[k].gain.setTargetAtTime(sound[k]?BUS_LEVEL[k]:0,t,.12);}
+function applyBuses(){if(!audio)return;const t=audio.ctx.currentTime;for(const k of Object.keys(audio.buses))audio.buses[k].gain.setTargetAtTime(busLevel(k),t,.12);}
 // Original, procedurally generated background melody: soft pentatonic notes, no audio files.
 const MUSIC_SCALE=[261.63,293.66,329.63,392.00,440.00,523.25];
 const MUSIC_PATTERN=[0,2,4,null,3,2,null,1, 2,4,5,null,4,2,1,null];
@@ -381,8 +342,8 @@ function updateMusic(){if(!audio||!sound.music||audio.ctx.state!=='running')retu
     if(i%4===0)musicVoice(MUSIC_BASS[(i/4)|0],audio.nextNote,NOTE_STEP*3.6,.035,'triangle');
     audio.nextNote+=NOTE_STEP;audio.noteIndex++;}}
 function beep(freq=510,duration=.11,volume=.07,type='sine',bus='sfx'){if(!audio||!sound[bus])return;const a=audio,t=a.ctx.currentTime,o=a.ctx.createOscillator(),g=a.ctx.createGain();o.type=type;o.frequency.setValueAtTime(freq,t);o.frequency.exponentialRampToValueAtTime(Math.max(130,freq*.72),t+duration);g.gain.setValueAtTime(.001,t);g.gain.exponentialRampToValueAtTime(volume,t+.018);g.gain.exponentialRampToValueAtTime(.001,t+duration+.10);o.connect(g);g.connect(a.buses[bus]);o.start(t);o.stop(t+duration+.15)}
-function speak(text){stopSpeak();if(!('speechSynthesis' in window)){toast('이 브라우저는 음성 해설을 지원하지 않아요');return;}let u=new SpeechSynthesisUtterance(text);u.lang='ko-KR';u.rate=.91;u.pitch=1.02;speechSynthesis.speak(u);}
-function stopSpeak(){if('speechSynthesis'in window)speechSynthesis.cancel();}
+function speak(text){stopSpeak();if(!('speechSynthesis' in window)){toast('이 브라우저는 음성 해설을 지원하지 않아요');react('focus',3);return;}let u=new SpeechSynthesisUtterance(text);u.lang='ko-KR';u.rate=.91;u.pitch=1.02;u.onend=u.onerror=()=>{speakingNow=false};speakingNow=true;speechSynthesis.speak(u);}
+function stopSpeak(){speakingNow=false;if('speechSynthesis'in window)speechSynthesis.cancel();}
 
 function resize(){width=Math.max(1,canvas.clientWidth);height=Math.max(1,canvas.clientHeight);
   renderer.setPixelRatio(Math.min(window.devicePixelRatio||1,lowPower?1:1.75));renderer.setSize(width,height,false);
@@ -393,7 +354,7 @@ window.addEventListener('resize',resize);resize();
 // ---------- Input: invisible, screen-relative drag (no joystick) ----------
 const raycaster=new THREE.Raycaster(),waterPlane=new THREE.Plane(new THREE.Vector3(0,1,0),.09),ndc=new THREE.Vector2();
 function groundHit(sx,sy){ndc.set((sx/width)*2-1,1-(sy/height)*2);raycaster.setFromCamera(ndc,camera);const hit=new THREE.Vector3();return raycaster.ray.intersectPlane(waterPlane,hit)?hit:null;}
-function handleTap(x,y){const hit=groundHit(x,y);if(hit&&insideLake(hit.x,hit.z)){ripples.push({x:hit.x,z:hit.z,t:elapsed});if(ripples.length>5)ripples.shift();beep(440+random(0,95),.16,.05);if(!visited.has('water')){visited.add('water');toast('호수에 작은 물결이 퍼졌어요')}}}
+function handleTap(x,y){const hit=groundHit(x,y);if(hit&&insideLake(hit.x,hit.z)){ripples.push({x:hit.x,z:hit.z,t:elapsed});if(ripples.length>5)ripples.shift();beep(440+random(0,95),.16,.05);react('joy',1.6);if(!visited.has('water')){visited.add('water');toast('호수에 작은 물결이 퍼졌어요')}}}
 function touchBegin(id,x,y){facePreviewUntil=0;finger={id,startX:x,startY:y,lastX:x,lastY:y,cameraYaw:camState.yaw};moved=false;twoFinger.active=false;}
 canvas.addEventListener('pointerdown',e=>{if(!started||sheetOpen)return;e.preventDefault();try{canvas.setPointerCapture(e.pointerId)}catch(err){};pointer.set(e.pointerId,{x:e.clientX,y:e.clientY});
  if(pointer.size===1)touchBegin(e.pointerId,e.clientX,e.clientY);
@@ -409,7 +370,7 @@ function endPointer(e){if(!pointer.has(e.pointerId))return;const was=pointer.get
 canvas.addEventListener('pointerup',endPointer);canvas.addEventListener('pointercancel',endPointer);canvas.addEventListener('lostpointercapture',endPointer);
 // Desktop keyboard is only an optional testing aid; touch drag is the intended interface.
 const keys=new Set();addEventListener('keydown',e=>{if(['ArrowUp','ArrowLeft','ArrowRight','KeyW','KeyA','KeyD'].includes(e.code)){keys.add(e.code);if(started&&!sheetOpen)e.preventDefault();}});addEventListener('keyup',e=>keys.delete(e.code));addEventListener('blur',()=>{keys.clear();finger=null;player.vx=0;player.vz=0;player.speed=0;pointer.clear()});
-$('startBtn').onclick=()=>{started=true;cover.classList.add('closed');setTimeout(()=>cover.hidden=true,650);if(anySound())unlockAudio();setTimeout(()=>hint.classList.add('visible'),950);setTimeout(()=>hint.classList.remove('visible'),7600);};
+$('startBtn').onclick=()=>{started=true;cover.classList.add('closed');setTimeout(()=>cover.hidden=true,650);if(anySound())unlockAudio();setTimeout(()=>hint.classList.add('visible'),950);if(freshProfile){freshProfile=false;setTimeout(()=>toast(`오늘의 이름은 '${profile.nickname}' · 설정에서 바꿀 수 있어요`),1500);}setTimeout(()=>hint.classList.remove('visible'),7600);};
 
 function update(dt){
  if(!started||sheetOpen)return;
@@ -426,25 +387,42 @@ function update(dt){
  const turnError=Math.atan2(Math.sin(player.targetHeading-player.heading),Math.cos(player.targetHeading-player.heading));player.heading+=turnError*(1-Math.exp(-CONFIG.turnSmoothing*dt));
  const oldX=player.x,oldZ=player.z;let nx=oldX+player.vx*dt,nz=oldZ+player.vz*dt;
  const near=distanceToPath(nx,nz),limit=WALKWAY.width*.5-WALKWAY.edgeGap;
- if(near.distance>limit){const c=samplePath(near.at),dx=nx-c.x,dz=nz-c.z,dist=Math.hypot(dx,dz)||1;nx=c.x+dx/dist*limit;nz=c.z+dz/dist*limit;}
+ if(near.distance>limit){if(activeMove&&elapsed>edgeCooldown){react('surprised',.9);edgeCooldown=elapsed+5;}const c=samplePath(near.at),dx=nx-c.x,dz=nz-c.z,dist=Math.hypot(dx,dz)||1;nx=c.x+dx/dist*limit;nz=c.z+dz/dist*limit;}
  player.x=nx;player.z=nz;const step=Math.hypot(nx-oldX,nz-oldZ);player.speed=dt>0?step/dt:0;
  if(step>.0001){player.walked+=step;const prev=player.walkPhase;player.walkPhase+=step*STEP_CADENCE;
    if(audio&&sound.sfx&&Math.floor(prev/Math.PI)!==Math.floor(player.walkPhase/Math.PI))beep(150+random(0,35),.03,.012,'triangle');}
  if(audio&&sound.ambient&&elapsed-audio.lastBird>random(7.5,12)){beep(800+random(0,250),.19,.011,'sine','ambient');audio.lastBird=elapsed;}
  progressUpdate();
 }
+// Narration camera: while a story is open, swing to a front 3/4 view so the focused face and the
+// scenery are visible above the sheet. Reduced motion = instant cut instead of a sweep.
+function updateNarrationCamera(dt){
+  const sheetTop=$('sheet').getBoundingClientRect().top-canvas.getBoundingClientRect().top;
+  const topPad=Math.min(110,height*.13),avail=clamp(sheetTop-topPad-8,140,height);
+  const ideal=player.heading+Math.PI-.55,delta=Math.atan2(Math.sin(ideal-camState.yaw),Math.cos(ideal-camState.yaw));
+  const f=motionReduced?1:1-Math.exp(-2.6*dt);camState.yaw+=delta*f;
+  const yaw=camState.yaw,bx=Math.sin(yaw),bz=Math.cos(yaw),frameH=3.7,fovT=Math.tan(THREE.MathUtils.degToRad(CONFIG.fieldOfView/2));
+  const distance=clamp(frameH/2/fovT*(height/avail),4.5,15);
+  camState.eye.lerp(tmpV.set(player.x+bx*distance,deckTop+3.1,player.z+bz*distance),f);
+  camState.target.lerp(new THREE.Vector3(player.x,deckTop+2.35,player.z),f);
+  const wantShift=height/2-(topPad+avail/2);viewShift=motionReduced?wantShift:mix(viewShift,wantShift,f);
+}
+function applyViewShift(){if(Math.abs(viewShift)>.5)camera.setViewOffset(width,height,0,viewShift,width,height);else if(camera.view&&camera.view.enabled)camera.clearViewOffset();}
 function updateCamera(dt){
+  if(sheetOpen&&narrStop&&profile.narrCam){updateNarrationCamera(dt);applyViewShift();camera.position.copy(camState.eye);camera.lookAt(camState.target);camera.updateMatrixWorld();
+    sun.position.set(player.x-14,26,player.z+10);sun.target.position.set(player.x,0,player.z);return;}
+  viewShift=snapCam?0:mix(viewShift,0,1-Math.exp(-6*dt));applyViewShift();
   const showingFace=facePreviewUntil>elapsed&&!sheetOpen;
   if(finger&&moved)camState.yaw=finger.cameraYaw;
-  else{const ideal=player.heading+(showingFace?Math.PI:camState.orbit),delta=Math.atan2(Math.sin(ideal-camState.yaw),Math.cos(ideal-camState.yaw));camState.yaw+=delta*(1-Math.exp(-(showingFace?3.6:CONFIG.cameraYawReturn)*dt));}
+  else{const ideal=player.heading+(showingFace?Math.PI:camState.orbit),delta=Math.atan2(Math.sin(ideal-camState.yaw),Math.cos(ideal-camState.yaw));camState.yaw+=snapCam?delta:delta*(1-Math.exp(-(showingFace?3.6:CONFIG.cameraYawReturn)*dt));}
   const yaw=camState.yaw,bx=Math.sin(yaw),bz=Math.cos(yaw);
   const tx=showingFace?player.x:player.x-bx*7.2-1.15,ty=showingFace?2.45:1.35,tz=showingFace?player.z:player.z-bz*7.2;
   const distance=showingFace?6.2:CONFIG.baseDistance*camState.zoom,camHeight=showingFace?4.2:CONFIG.baseHeight*camState.zoom;
-  const k=showingFace?4.7:(motionReduced?1.7:CONFIG.cameraFollow),f=1-Math.exp(-k*dt);
+  const k=showingFace?4.7:(motionReduced?1.7:CONFIG.cameraFollow),f=snapCam?1:1-Math.exp(-k*dt);
   camState.eye.lerp(tmpV.set(player.x+bx*distance,camHeight,player.z+bz*distance),f);
   camState.target.lerp(new THREE.Vector3(tx,ty,tz),f);
   camera.position.copy(camState.eye);camera.lookAt(camState.target);camera.updateMatrixWorld();
-  sun.position.set(player.x-14,26,player.z+10);sun.target.position.set(player.x,0,player.z);
+  sun.position.set(player.x-14,26,player.z+10);sun.target.position.set(player.x,0,player.z);snapCam=false;
 }
 // Toddling walk: short quick steps, a little bounce and side-to-side waddle, loose arms.
 const STEP_CADENCE=3.6; // walk-cycle radians per world unit: ~5-6 footfalls per second at full speed
@@ -459,16 +437,18 @@ function animateCharacter(){
   // waddle: lean onto the stepping foot, tiny yaw wiggle
   walker.body.rotation.z=w*s1*.09;walker.body.rotation.y=w*Math.sin(ph+.6)*.07;
   // short leg swing
-  const legSwing=w*s1*.42;walker.legs[0].rotation.x=legSwing;walker.legs[1].rotation.x=-legSwing;
+  const legSwing=w*s1*.42;walker.legs[0].rotation.x=legSwing;walker.legs[1].rotation.x=-legSwing;walker.poseTrousers(legSwing);
   // loose arms: big swing opposite to legs, flare outward while walking, gentle idle sway
   for(let i=0;i<2;i++){const sd=i?1:-1,a=walker.arms[i];
-    a.rotation.x=(i?1:-1)*legSwing*1.7+(1-w)*Math.sin(elapsed*1.4+i)*.06; // left arm opposite left leg
-    a.rotation.z=sd*(.13+w*(.32+Math.abs(s1)*.12)+(1-w)*(.03+Math.sin(elapsed*1.1+i*1.7)*.025));}
+    a.rotation.x=(i?1:-1)*legSwing*.95; // left arm opposite left leg
+    a.rotation.z=sd*(.31+w*(.018+Math.abs(s1)*.018));}
   // head counter-balances the waddle
   walker.headG.rotation.z=-w*s1*.06+Math.sin(elapsed*.9)*.02;
-  const focus=facePreviewUntil>elapsed;walker.mouth.scale.set(focus?.8:1,focus?.6:1,1);
+  // face: current expression + an occasional blink on dot eyes
+  if(elapsed>nextBlink){blinkUntil=elapsed+.13;nextBlink=elapsed+random(2.6,5.2);}
+  walker.setFace(currentExpr(),blinkUntil>elapsed?1:0);
   // magpie: gentle hop, wing flutter and head tilt, always perched on the cap
-  magpie.g.position.y=CAP_TOP-.01+Math.abs(Math.sin(elapsed*2.7))*.02+(moving?Math.abs(Math.sin(player.walkPhase))*.015:0);
+  magpie.g.position.y=perchY+Math.abs(Math.sin(elapsed*2.7))*.02+(moving?Math.abs(Math.sin(player.walkPhase))*.015:0);
   const flap=Math.sin(elapsed*6.5)*.12+(moving?Math.sin(player.walkPhase*2)*.1:0);
   magpie.wings[0].rotation.z=-flap;magpie.wings[1].rotation.z=flap;
   magpie.headG.rotation.y=Math.sin(elapsed*.7)*.35;magpie.headG.rotation.z=Math.sin(elapsed*1.3)*.08;
@@ -476,14 +456,15 @@ function animateCharacter(){
 }
 function frame(now){if(!running)return;let dt=clamp((now-lastTime)/1000,0,.095);lastTime=now;elapsed+=dt;updateMusic();update(dt);updateCamera(dt);animateCharacter();
   waterUniforms.u_time.value=elapsed;for(let i=0;i<5;i++){const r=ripples[i];if(r)rippleUniform[i].set(r.x,r.z,r.t);else rippleUniform[i].set(0,0,-1000);}
-  renderer.render(scene,camera);if(started&&!sheetOpen)updateLabels();requestAnimationFrame(frame);}
+  renderer.render(scene,camera);if(started&&!sheetOpen)updateLabels();updateNameTag();requestAnimationFrame(frame);}
 requestAnimationFrame(frame);
 if('serviceWorker' in navigator&&location.protocol!=='file:')addEventListener('load',()=>navigator.serviceWorker.register('./sw.js',{scope:'./'}).catch(err=>console.warn('PWA',err)));
 // Diagnostics for test automation. No remote calls or analytics.
 window.__JOY_UIWANG_TEST__={getSound:()=>({prefs:{...sound},context:audio?audio.ctx.state:'none',buses:audio?Object.fromEntries(Object.entries(audio.buses).map(([k,g])=>[k,+g.gain.value.toFixed(3)])):null,notesScheduled:audio?audio.noteIndex:0}),
   getState:()=>({discoveryRange:DISCOVERY_RANGE,visiblePins:labels.filter(el=>!el.hidden).map(el=>({id:el.dataset.point,behind:el.classList.contains('is-behind')})),facePreview:facePreviewUntil>elapsed,started,position:{x:player.x,z:player.z},heading:player.heading,velocity:{x:player.vx,z:player.vz},cameraYaw:camState.yaw,dragging:!!finger,speed:player.speed,progress:cachedProgress,ripples:ripples.length,visited:[...visited],walkwayWidth:WALKWAY.width,walkableHalfWidth:WALKWAY.width*.5-WALKWAY.edgeGap,roadviewVerified:ROADVIEW_VERIFIED,renderTriangles:renderer.info.render.triangles,drawCalls:renderer.info.render.calls}),
   getPose:()=>({legL:+walker.legs[0].rotation.x.toFixed(3),legR:+walker.legs[1].rotation.x.toFixed(3),armL:+walker.arms[0].rotation.x.toFixed(3),armR:+walker.arms[1].rotation.x.toFixed(3),armOutL:+walker.arms[0].rotation.z.toFixed(3),armOutR:+walker.arms[1].rotation.z.toFixed(3),waddle:+walker.body.rotation.z.toFixed(3),bounce:+walker.body.position.y.toFixed(3),phase:+player.walkPhase.toFixed(2)}),
-  getBounds:()=>({width,height,dpr:renderer.getPixelRatio()}),showFace:()=>{facePreviewUntil=elapsed+5},showInfo:()=>openStop(stops[0]),
+  getBounds:()=>({width,height,dpr:renderer.getPixelRatio()}),showFace:(sec=5)=>{facePreviewUntil=elapsed+sec},setExpression:n=>{forcedExpr=n||null},setSeason:k=>{profile.season=k;applyOutfit()},
+  getCharacter:()=>({expression:currentExpr(),season:activeSeason(),profile:{...profile},narration:!!(sheetOpen&&narrStop&&profile.narrCam),viewShift:+viewShift.toFixed(1),nameTag:nameTag.hidden?null:{text:nameTag.textContent,left:nameTag.style.left,top:nameTag.style.top},perchY}),showInfo:()=>openStop(stops[0]),
   setPosition:d=>{let p=samplePath(d);player.x=p.x;player.z=p.z;player.heading=Math.atan2(-p.dx,-p.dz);player.targetHeading=player.heading;player.vx=0;player.vz=0;player.speed=0;camState.yaw=player.heading;progressUpdate()}};
 }
 main();

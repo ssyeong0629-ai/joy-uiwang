@@ -1,10 +1,10 @@
 /* 놀러왕 | JOY UIWANG — GitHub Pages & offline PWA */
-const CACHE_NAME = 'joy-uiwang-v0.3.0';
+const CACHE_NAME = 'joy-uiwang-v0.4.9';
 const FILES = [
   './',
   './index.html',
   './styles/main.css',
-  './scripts/app.js',
+  './scripts/app.js','./scripts/character.js',
   './manifest.webmanifest',
   './assets/icons/icon-192.png',
   './assets/icons/icon-512.png',
